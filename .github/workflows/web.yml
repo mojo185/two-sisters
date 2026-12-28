@@ -1,0 +1,71 @@
+name: Web
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT: 4.7.1-stable
+  TEMPLATES: 4.7.1.stable
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Godot
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-web-${{ env.GODOT }}
+      - name: Download Godot and the web template
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/$GODOT
+          templates=~/.local/share/godot/export_templates/$TEMPLATES
+          mkdir -p ~/godot "$templates" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          curl -fsSLO "$base/Godot_v${GODOT}_linux.x86_64.zip"
+          curl -fsSLO "$base/Godot_v${GODOT}_export_templates.tpz"
+          curl -fsSLO "$base/SHA512-SUMS.txt"
+          sha512sum --check --ignore-missing SHA512-SUMS.txt
+          unzip -q "Godot_v${GODOT}_linux.x86_64.zip"
+          mv "Godot_v${GODOT}_linux.x86_64" ~/godot/godot
+          unzip -qj "Godot_v${GODOT}_export_templates.tpz" \
+            templates/web_nothreads_release.zip templates/web_nothreads_debug.zip templates/version.txt \
+            -d "$templates"
+      - name: Import
+        run: ~/godot/godot --headless --path . --import
+      - name: Play the prototype with two bots
+        run: ~/godot/godot --headless --path . -s tests/playthrough.gd
+      - name: Export
+        run: |
+          mkdir -p build/web
+          ~/godot/godot --headless --path . --export-release Web build/web/index.html
+          test -s build/web/index.wasm && test -s build/web/index.pck
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    # GitHub Pages needs a public repository on a free account.
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
