@@ -22,7 +22,13 @@ func _run() -> void:
 	_test_rest_on_cushion_sinks()
 	_test_cushions()
 	_test_circuit()
-	_test_solo()
+	for who in 2:
+		_test_cushions(who)
+		_test_circuit_with_computer(who)
+	_test_call()
+	_test_stranded()
+	_test_forgotten_cushion()
+	_test_takeover()
 	print("FAILED: %d" % failures if failures else "All playthrough checks passed")
 	quit(1 if failures else 0)
 
@@ -39,26 +45,13 @@ func tick() -> void:
 		i.clear()
 
 
-func begin(stage: int, solo := false) -> Stage:
-	game.start(stage, solo)
+func begin(stage: int, alone_as := -1) -> Stage:
+	game.start(stage, alone_as)
 	return game.stage
 
 
-## Steer towards a point, jumping when the ground ahead ends or rises.
 func go(s: Sister, target: Vector3) -> bool:
-	var gap := target - s.position
-	gap.y = 0
-	if gap.length() < 0.25:
-		return true
-	var dir := gap.normalized()
-	s.input.move = Vector2(dir.x, dir.z) * clampf(gap.length() * 2.0, 0.3, 1.0)
-	if s.grounded and gap.length() > 0.8:
-		var ahead := s.position + dir * 0.55
-		var next := s.stage.surface_at(ahead.x, ahead.z)
-		var height := s.stage.ground_height(ahead.x, ahead.z)
-		if (next != s.ground and not s.stage.lava.frozen) or height > s.position.y + 0.45:
-			s.input.jump = true
-	return false
+	return Companion.steer(s, target)
 
 
 func _test_lava_rescue() -> void:
@@ -88,8 +81,10 @@ func _test_rest_on_cushion_sinks() -> void:
 	check(absf(stood - Tuning.SINK_TIME_ONE) < 0.2, "a cushion holds one sister for %.1f s" % stood)
 
 
-func _test_cushions() -> void:
-	var stage: StageCushions = begin(0)
+## With `alone_as` a bot plays that sister and the computer the other.
+func _test_cushions(alone_as := -1) -> void:
+	var stage: StageCushions = begin(0, alone_as)
+	_aims.clear()
 	var older: Sister = game.sisters[0]
 	var younger: Sister = game.sisters[1]
 	var ticks := 0
@@ -97,7 +92,9 @@ func _test_cushions() -> void:
 	while game.stage == stage and ticks < 60 * 180:
 		ticks += 1
 		# Oldest: throw everything from the sofa, then keep bringing the last cushion forward.
-		if not older.busy() and older.grounded:
+		if alone_as == 1:
+			pass
+		elif not older.busy() and older.grounded:
 			var slot := stage.slot_of(older)
 			if older.carrying:
 				if older.facing.z > -0.9:
@@ -116,12 +113,14 @@ func _test_cushions() -> void:
 						_aims[older] = 5
 						if go(older, stage.slot_position(5)):
 							older.input.jump = true
+					elif alone_as == 0 and ticks % 90 == 0:
+						older.input.knock = true
 				elif slot < 4 and stage.slot_of(younger) >= mini(slot + 2, 5):
 					_hop(stage, older, slot + 1)
 		elif not older.busy():
 			_hop(stage, older, _aim_slot(older))
 		# Youngest: stay in front.
-		if not younger.busy():
+		if alone_as != 0 and not younger.busy():
 			if younger.position.z < stage.slot_position(5).z - 0.3 or younger.velocity.y > 11.0 or younger.ground == stage.pouf:
 				if go(younger, stage.pouf.spot()) and stage.prompt(younger) == "Sjaal":
 					younger.input.act = true
@@ -131,10 +130,16 @@ func _test_cushions() -> void:
 					younger.input.act = true
 				elif slot < 5:
 					_hop(stage, younger, slot + 1)
+				if alone_as == 1:
+					if slot < 5 and ticks % 90 == 0:
+						younger.input.move = Vector2(0, -0.1)
+						younger.input.knock = true
+					elif younger.ground is Cushion and younger.ground.soak > 0.5 and younger.ground.trampoline <= 0.0:
+						younger.input.jump = true
 			elif younger.velocity.y < 0.0 or younger.position.y < 3.0:
 				_hop(stage, younger, _aim_slot(younger))
 		tick()
-	check(game.stage is StageCircuit, "bots reach the pouf in %.0f s, burns %d/%d" % [ticks * DT, older.burns, younger.burns])
+	check(game.stage is StageCircuit, "%s reach the pouf in %.0f s, burns %d/%d" % ["bots" if alone_as < 0 else Cast.NAMES[alone_as] + " and the computer", ticks * DT, older.burns, younger.burns])
 
 
 var _aims := {}
@@ -157,7 +162,7 @@ func _hold_both(stage: StageCircuit) -> void:
 			game.sisters[i].input.act_held = true
 
 
-func _wait(stage: StageCircuit, condition: Callable, action: Callable, limit := 60.0) -> bool:
+func _wait(_stage: Stage, condition: Callable, action: Callable, limit := 60.0) -> bool:
 	for i in int(limit / DT):
 		if condition.call():
 			return true
@@ -250,17 +255,123 @@ func _test_circuit() -> void:
 	check(not game.running, "the end screen appears")
 
 
-func _test_solo() -> void:
-	var stage: StageCircuit = begin(1, true)
-	_wait(stage, func() -> bool: return false, func() -> void: go(game.sisters[0], stage.pads[0]), 3)
-	game.hub.inputs[0].act_held = true
-	game.hub.switch_sister()
-	check(game.hub.active == 1 and game.hub.parked_hold[0], "solo: the parked sister keeps holding her battery")
-	for i in 300:
-		if stage.lava.frozen:
-			break
-		game.hub.poll()
-		if go(game.sisters[1], stage.pads[1]):
-			game.sisters[1].input.act_held = true
+func _knock_at(s: Sister, target: Vector3) -> void:
+	var gap := target - s.position
+	s.input.move = Vector2(gap.x, gap.z).normalized() * 0.2
+	tick()
+	s.input.knock = true
+	tick()
+	for i in 30:
 		tick()
-	check(stage.lava.frozen, "solo: one player can close the circuit")
+
+
+func _test_circuit_with_computer(who: int) -> void:
+	var stage: StageCircuit = begin(1, who)
+	var me: Sister = game.sisters[who]
+	var she: Sister = game.sisters[1 - who]
+	var label := "computer as %s: " % Cast.NAMES[1 - who]
+	var nothing := func() -> void: pass
+	_wait(stage, func() -> bool: return false, nothing, 3)
+	check(not she.holding, label + "waits for the idea")
+	var hold := func() -> void:
+		if go(me, stage.pads[who]):
+			me.input.act_held = true
+	check(_wait(stage, func() -> bool: return stage.phase == StageCircuit.Phase.FOLLOW, hold, 20), label + "takes the other battery")
+	var route := func() -> void:
+		var x := -2.6 if who == 0 else 2.6
+		if me.position.z < -4.0:
+			go(me, Vector3(x, 0, -10.5))
+		elif absf(me.position.x - x) > 0.4:
+			go(me, Vector3(x, 0, 0.5))
+		else:
+			go(me, Vector3(x, 0, -5.5))
+	check(_wait(stage, func() -> bool: return stage.phase == StageCircuit.Phase.BUILD, route, 30), label + "crosses the cookies")
+	_wait(stage, func() -> bool: return false, nothing, 3)
+	check(stage.placed < 0, label + "does not choose an object herself")
+	var beside := func() -> void: go(me, Vector3(-3.6, 0, -15.4))
+	_wait(stage, func() -> bool: return false, beside, 3)
+	_knock_at(me, stage.items[0].node.position)
+	check(_wait(stage, func() -> bool: return stage.placed == 0, nothing, 12), label + "fetches the spoon when you point at it")
+	if who == Cast.OLDEST:
+		_wait(stage, func() -> bool: return stage.taped, func() -> void:
+			if go(me, stage.slot_spot() + Vector3(0, 0, 1.0)): me.input.act = true, 20)
+	else:
+		_wait(stage, func() -> bool: return stage.taped, nothing, 12)
+	check(stage.taped, label + "spoon is taped")
+	_wait(stage, func() -> bool: return stage.lava.frozen, hold, 10)
+	check(she.holding, label + "holds her battery")
+	_wait(stage, func() -> bool: return false, nothing, 2)
+	check(she.holding and not stage.lava.frozen, label + "keeps holding when you let go")
+	me.input.knock = true
+	tick()
+	_wait(stage, func() -> bool: return false, nothing, 0.15)
+	me.input.knock = true
+	tick()
+	_wait(stage, func() -> bool: return false, nothing, 1)
+	check(not she.holding, label + "lets go after two knocks")
+	# She takes hold again, and then the player alone decides the moment.
+	_wait(stage, func() -> bool: return she.holding, hold, 10)
+	tick()
+	var ready_pad := func(ready: Callable) -> void:
+		if go(me, stage.pads[who]) and (stage.lava.frozen or ready.call()):
+			me.input.act_held = true
+	_wait(stage, func() -> bool: return stage._rearmost() == 2, ready_pad.bind(func() -> bool: return stage.lava.tide < 0.15), 60)
+	tick()
+	_wait(stage, func() -> bool: return stage._rearmost() == 3, ready_pad.bind(func() -> bool: return stage.lava.tide > 0.88), 60)
+	check(stage.phase == StageCircuit.Phase.DASH, label + "all crumbs cross")
+	_wait(stage, func() -> bool: return stage.lava.tide > 0.95 and stage.tape_left <= 0.0, func() -> void: go(me, stage.pads[who]), 40)
+	_wait(stage, func() -> bool: return stage.tape_left > 0.0, hold, 10)
+	var dash := func() -> void: go(me, Vector3(-2, 0, -44))
+	check(_wait(stage, func() -> bool: return stage.phase == StageCircuit.Phase.DONE, dash, 12),
+		label + "runs along to the table, burns %d" % she.burns)
+
+
+func _test_call() -> void:
+	var stage: StageCushions = begin(0, 0)
+	for i in 3:
+		stage.cushions[i].throw_to(i + 3, stage.slot_position(i + 3))
+	var she: Sister = game.sisters[1]
+	_wait(null, func() -> bool: return false, func() -> void: pass, 1)
+	she.position = stage.slot_position(5)
+	_wait(null, func() -> bool: return false, func() -> void: pass, 1)
+	for i in 2:
+		game.sisters[0].input.knock = true
+		tick()
+		_wait(null, func() -> bool: return false, func() -> void: pass, 0.15)
+	check(_wait(null, func() -> bool: return she.ground == stage.sofa, func() -> void: pass, 12), "two knocks bring her back, even without a way")
+
+
+func _test_stranded() -> void:
+	var stage: StageCushions = begin(0)
+	for i in 3:
+		stage.cushions[i].throw_to(i + 3, stage.slot_position(i + 3))
+	_wait(null, func() -> bool: return false, func() -> void: pass, 5)
+	check(stage.cushions[0].slot == 1, "a wave brings a cushion back when both are stranded")
+
+
+func _test_forgotten_cushion() -> void:
+	var stage: StageCushions = begin(0, 1)
+	var older: Sister = game.sisters[0]
+	var younger: Sister = game.sisters[1]
+	var nothing := func() -> void: pass
+	stage.cushions[2].throw_to(1, stage.slot_position(1))
+	stage.cushions[1].throw_to(2, stage.slot_position(2))
+	_wait(null, func() -> bool: return false, nothing, 1)
+	older.position = stage.slot_position(1)
+	younger.position = stage.slot_position(2)
+	tick()
+	younger.input.knock = true
+	tick()
+	var stay := func() -> void:
+		if younger.ground is Cushion and younger.ground.soak > 0.5:
+			younger.input.jump = true
+	check(_wait(null, func() -> bool: return stage.cushions[0].slot == 3 and stage.cushions[0].enabled, stay, 15),
+		"the computer goes back for a cushion left on the sofa")
+
+
+func _test_takeover() -> void:
+	begin(0, 0)
+	game.set_alone(-1)
+	check(game._companion == null and not game.hub.solo, "a second player can take over")
+	game.set_alone(1)
+	check(game._companion.me == game.sisters[0], "the computer can take over again")

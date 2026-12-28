@@ -113,11 +113,6 @@ func do_hint() -> void:
 	pass
 
 
-## In solo mode the sister who is not being played should not be punished.
-func is_passive(s: Sister) -> bool:
-	return game.hub.solo and game.hub.active != s.index
-
-
 func say_once(key: String, lines: Array) -> void:
 	if not _said.has(key):
 		_said[key] = true

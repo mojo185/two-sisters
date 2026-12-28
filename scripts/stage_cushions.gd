@@ -13,6 +13,7 @@ var _marker: MeshInstance3D
 var _last_burn := [-100.0, -100.0]
 var _thrown := 0
 var _done := 0.0
+var _stranded := 0.0
 var _scarf: MeshInstance3D
 
 
@@ -72,7 +73,7 @@ func step(dt: float) -> void:
 	for c in cushions:
 		var weight := 0
 		for s in sisters:
-			if s.ground == c and not is_passive(s):
+			if s.ground == c:
 				weight += 1
 		c.step(dt, weight)
 	super(dt)
@@ -80,6 +81,7 @@ func step(dt: float) -> void:
 		if s.input.act and not s.busy():
 			_act(s)
 	_show_marker()
+	_bring_back(dt)
 	if sisters[0].ground == pouf and sisters[1].ground == pouf:
 		if _done == 0.0:
 			game.sfx.play("win")
@@ -87,6 +89,21 @@ func step(dt: float) -> void:
 		_done += dt
 		if _done > 3.5:
 			finished.emit()
+
+
+## If both end up on the sofa with every cushion out of reach, a wave helps.
+func _bring_back(dt: float) -> void:
+	var out_of_reach := cushions.all(func(c: Cushion) -> bool: return c.state == Cushion.State.FLOATING and c.slot > 1)
+	var both_back := sisters.all(func(s: Sister) -> bool: return s.ground == sofa)
+	_stranded = _stranded + dt if out_of_reach and both_back else 0.0
+	if _stranded > 2.5:
+		_stranded = 0.0
+		var nearest := cushions[0]
+		for c in cushions:
+			if c.slot < nearest.slot:
+				nearest = c
+		nearest.throw_to(1, slot_position(1))
+		game.say([["Bobbel", "Kijk, een golf brengt er een terug. Alsof het zo gepland was."]])
 
 
 func is_burning(s: Sister) -> bool:
@@ -278,6 +295,11 @@ func hints() -> Array:
 
 
 func do_hint() -> void:
+	if game.hub.solo and _hint_key != "sjaal":
+		var her := Cast.NAMES[1 - game.hub.active]
+		game.say([["Bobbel", ("%s doet haar deel als je een keer klopt in de goede richting." if _hint_key != "trampoline"
+			else "Spring naar het laatste kussen bij %s, of klop een keer naar haar.") % her]])
+		return
 	match _hint_key:
 		"sjaal":
 			game.say([["Bobbel", "Sta op de poef en gebruik de actieknop."]])

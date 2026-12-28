@@ -38,6 +38,8 @@ var _burns := 0
 var _portrait := false
 var _touch_seen := false
 var _changing := false
+var _companion: Companion
+var _first_stage := 0 ## Chosen on the title screen.
 
 
 ## Shows where the tide is, on the seam between the two halves.
@@ -60,6 +62,7 @@ func _ready() -> void:
 	add_child(hub)
 	add_child(sfx)
 	hub.touch = _touch
+	hub.second_player_joined.connect(_on_second_player)
 	_touch.hub = hub
 	_build_views()
 	_build_overlay()
@@ -93,19 +96,41 @@ func load_stage(i: int) -> void:
 	hub.reset()
 	stage.begin()
 	stage.step(0.0) # Puts everything in place for the first frame.
+	_companion = Companion.create(self, stage, 1 - hub.active) if hub.solo else null
 	stage.finished.connect(_on_stage_finished)
 	_goal.text = stage.goal
 	for c in 2:
 		_cameras[c].position = _camera_goal(c)
 
 
-func start(from_stage: int, solo: bool) -> void:
-	hub.solo = solo
-	hub.active = 0
+## `alone_as` is the sister a single player chose, or -1 for two players.
+func start(from_stage: int, alone_as := -1) -> void:
+	hub.solo = alone_as >= 0
+	hub.active = maxi(alone_as, 0)
+	hub.main_pad = -1
 	_play_time = 0.0
 	_burns = 0
 	load_stage(from_stage)
+	if hub.solo:
+		say([["Bobbel", "Klop een keer om %s iets te wijzen. Klop twee keer en ze komt naar je toe." % Cast.NAMES[1 - hub.active]]])
 	_set_running(true)
+	_layout()
+
+
+## Hand a sister to the computer, or back to a person, on the spot.
+func set_alone(alone_as: int) -> void:
+	hub.solo = alone_as >= 0
+	hub.active = maxi(alone_as, 0)
+	hub.main_pad = -1
+	hub.reset()
+	_companion = Companion.create(self, stage, 1 - hub.active) if hub.solo else null
+	_set_running(true)
+	_layout()
+
+
+func _on_second_player() -> void:
+	_companion = null
+	say([["Zap", "Een nieuwe kandidaat betreedt de studio!"]], true)
 	_layout()
 
 
@@ -152,6 +177,8 @@ func _physics_process(dt: float) -> void:
 ## One tick of the whole game. Input must be filled in beforehand.
 func step(dt: float) -> void:
 	_play_time += dt
+	if _companion:
+		_companion.step(dt)
 	stage.step(dt)
 	_step_captions(dt)
 
@@ -163,10 +190,10 @@ func _process(dt: float) -> void:
 		_touch.set_act_label(0 if hub.solo else i, text if not hub.solo or i == hub.active else _touch.zones[0].act_label)
 		var key: String = {"key": ["E", "P"][i], "pad": "X", "touch": ""}[hub.last_device[i]]
 		if hub.solo and hub.last_device[i] == "key":
-			key = "E of P"
+			key = "E of P" # Alone, both halves of the keyboard are yours.
 		_prompts[i].text = text if key == "" or text == "" else "[%s]  %s" % [key, text]
 		_prompts[i].visible = text != "" and (not hub.solo or i == hub.active)
-		_names[i].modulate.a = 0.35 if running and hub.solo and i != hub.active else 1.0
+		_names[i].text = Cast.NAMES[i] + (" (computer)" if hub.solo and i != hub.active else "")
 	_goal.text = stage.goal
 	_goal.visible = running
 	var circuit := stage as StageCircuit
@@ -433,41 +460,56 @@ func _open_menu(title: String, text: String, buttons: Array) -> void:
 
 
 func show_title() -> void:
+	var places := ["de kussensprong", "de stroomkring"]
+	hub.solo = false
 	_open_menu("De vloer is lava", _controls_text(), [
-		["Samen spelen", start.bind(0, false)],
-		["Alleen uitproberen", start.bind(0, true)],
-		["Meteen naar de stroomkring", start.bind(1, false)],
+		["Samen spelen", func() -> void: start(_first_stage)],
+		["Alleen, als %s" % Cast.NAMES[0], func() -> void: start(_first_stage, 0)],
+		["Alleen, als %s" % Cast.NAMES[1], func() -> void: start(_first_stage, 1)],
+		["Begin bij: %s" % places[_first_stage], func() -> void:
+			_first_stage = 1 - _first_stage
+			show_title()
+			_menu_box.get_child(-1).grab_focus()],
 	])
 
 
 func _controls_text() -> String:
+	var knocking := "\nKlop een keer om te wijzen, twee keer om %s te roepen." % Cast.NAMES[1 - hub.active] if hub.solo else ""
 	if _touch_seen and Input.get_connected_joypads().is_empty():
-		return "Elk een helft van het scherm.\n%s raapt op, gooit en plakt.\n%s maakt trampolines." % [Cast.NAMES[0], Cast.NAMES[1]]
+		return "%s raapt op, gooit en plakt.\n%s maakt trampolines." % [Cast.NAMES[0], Cast.NAMES[1]] + knocking
 	return ("%s: WASD of ZQSD, spatie springt, E doet, F klopt.\n%s: pijltjes, Enter springt, P doet, O klopt.\n" \
-		+ "Controller: A springt, X doet, B klopt. Alleen: Tab of Y wisselt.") % [Cast.NAMES[0], Cast.NAMES[1]]
+		+ "Controller: A springt, X doet, B klopt.") % [Cast.NAMES[0], Cast.NAMES[1]] + knocking
 
 
 func show_pause() -> void:
-	_open_menu("Pauze", _controls_text(), [
-		["Verder", _set_running.bind(true)],
-		["Controllers wisselen", func() -> void:
-			hub.swap_pads = not hub.swap_pads
-			_set_running(true)],
-		["Dit stuk opnieuw", func() -> void:
-			load_stage(stage_index)
-			_set_running(true)],
-		["Naar het begin", func() -> void:
-			load_stage(0)
-			show_title()],
-	])
+	var buttons := [["Verder", _set_running.bind(true)]]
+	if hub.solo:
+		buttons.append(["Tweede speler wordt %s" % Cast.NAMES[1 - hub.active], set_alone.bind(-1)])
+		buttons.append(["Verder als %s" % Cast.NAMES[1 - hub.active], set_alone.bind(1 - hub.active)])
+	else:
+		buttons.append(["Computer speelt %s" % Cast.NAMES[1], set_alone.bind(0)])
+		buttons.append(["Computer speelt %s" % Cast.NAMES[0], set_alone.bind(1)])
+		if Input.get_connected_joypads().size() > 0:
+			buttons.append(["Controllers wisselen", func() -> void:
+				hub.swap_pads = not hub.swap_pads
+				_set_running(true)])
+	buttons.append(["Dit stuk opnieuw", func() -> void:
+		load_stage(stage_index)
+		_set_running(true)])
+	buttons.append(["Naar het begin", _to_title])
+	_open_menu("Pauze", _controls_text(), buttons)
+
+
+func _to_title() -> void:
+	hub.solo = false
+	load_stage(0)
+	show_title()
 
 
 func show_end() -> void:
 	var minutes := int(_play_time) / 60
 	_open_menu("Iedereen is over!", "Jullie deden er %d min %02d over en vielen samen %d keer in de lava.\nHier stopt het prototype." % [
 		minutes, int(_play_time) % 60, _burns], [
-		["Nog eens", start.bind(0, false)],
-		["Naar het begin", func() -> void:
-			load_stage(0)
-			show_title()],
+		["Nog eens", func() -> void: start(0, hub.active if hub.solo else -1)],
+		["Naar het begin", _to_title],
 	])
