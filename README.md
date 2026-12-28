@@ -15,7 +15,7 @@ tussen de zussen. Een computergestuurde zus en online spelen komen later.
 
 ## Besturing
 
-| | Noor | Fien | Controller |
+| | Emilie | Juliette | Controller |
 |---|---|---|---|
 | Lopen | WASD of ZQSD | Pijltjes | Linkerstick of d-pad |
 | Springen | Spatie | Enter | A |
@@ -24,7 +24,7 @@ tussen de zussen. Een computergestuurde zus en online spelen komen later.
 | Wisselen, als je alleen speelt | Tab | Tab | Y |
 | Pauze | Escape | Escape | Start |
 
-Eén controller bestuurt Noor, een tweede Fien. Omwisselen kan in het
+Eén controller bestuurt Emilie, een tweede Juliette. Omwisselen kan in het
 pauzemenu. Op een aanraakscherm heeft elke helft haar eigen knoppen.
 
 ## Zelf openen

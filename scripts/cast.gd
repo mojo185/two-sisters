@@ -5,7 +5,7 @@ class_name Cast
 const OLDEST := 0
 const YOUNGEST := 1
 
-const NAMES: Array[String] = ["Noor", "Fien"]
+const NAMES: Array[String] = ["Emilie", "Juliette"]
 const COLORS: Array[Color] = [Color("3fb6a0"), Color("ff6f91")]
 
 const SPEAKER_COLORS := {
