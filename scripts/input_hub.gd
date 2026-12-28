@@ -4,7 +4,7 @@ extends Node
 ## Presses are latched from events so that a quick tap is never lost at low
 ## frame rates.
 
-signal switch_requested
+signal second_player_joined
 
 const KEYS := [
 	{
@@ -23,17 +23,16 @@ const STICK_DEADZONE := 0.25
 var inputs: Array[PlayerInput] = [PlayerInput.new(), PlayerInput.new()]
 var touch: TouchControls
 var enabled := false
-var solo := false
-var active := 0 ## The sister being controlled in solo mode.
+var solo := false ## One person plays, the computer is the other sister.
+var active := 0 ## The sister the person plays in solo mode.
 var swap_pads := false
-var parked_hold := [false, false] ## Solo: a sister left holding her battery.
+var main_pad := -1 ## Solo: the gamepad in use; another one can join.
 var last_device := ["key", "key"]
 
 var _latched := [{}, {}]
 
 
 func reset() -> void:
-	parked_hold = [false, false]
 	_latched = [{}, {}]
 	for i in inputs:
 		i.clear()
@@ -46,12 +45,13 @@ func pad_player(device: int) -> int:
 	return (maxi(order, 0) + (1 if swap_pads else 0)) % 2
 
 
-func switch_sister() -> void:
-	parked_hold[active] = inputs[active].act_held
-	active = 1 - active
-	parked_hold[active] = false
+## A second gamepad takes over from the computer; both keep their sister.
+func _join() -> void:
+	solo = false
+	var order := maxi(Input.get_connected_joypads().find(main_pad), 0)
+	swap_pads = order % 2 != active
 	_latched = [{}, {}]
-	switch_requested.emit()
+	second_player_joined.emit()
 
 
 func press(player: int, action: String) -> void:
@@ -62,9 +62,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not enabled:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if solo and event.physical_keycode == KEY_TAB:
-			switch_sister()
-			return
 		for p in 2:
 			for action in ["jump", "act", "knock"]:
 				if event.physical_keycode in KEYS[p][action]:
@@ -72,8 +69,11 @@ func _unhandled_input(event: InputEvent) -> void:
 					last_device[who] = "key"
 					press(who, action)
 	elif event is InputEventJoypadButton and event.pressed:
-		if solo and event.button_index == JOY_BUTTON_Y:
-			switch_sister()
+		if solo and main_pad < 0:
+			main_pad = event.device
+		if solo and event.device != main_pad:
+			if event.button_index == JOY_BUTTON_A:
+				_join()
 			return
 		for action in PAD:
 			if event.button_index == PAD[action]:
@@ -95,6 +95,8 @@ func poll() -> void:
 			_down(keys.right) - _down(keys.left), _down(keys.down) - _down(keys.up))
 		target.act_held = target.act_held or _down(keys.act) > 0.0
 	for device in Input.get_connected_joypads():
+		if solo and main_pad >= 0 and device != main_pad:
+			continue
 		var target := inputs[pad_player(device)]
 		var stick := Vector2(
 			Input.get_joy_axis(device, JOY_AXIS_LEFT_X), Input.get_joy_axis(device, JOY_AXIS_LEFT_Y))
@@ -116,8 +118,6 @@ func poll() -> void:
 		i.act = _latched[p].has("act")
 		i.knock = _latched[p].has("knock")
 		i.act_held = i.act_held or i.act
-		if solo and p != active:
-			i.act_held = parked_hold[p]
 	_latched = [{}, {}]
 
 

@@ -241,6 +241,10 @@ func _comment_on_tide() -> void:
 		game.say([["Ridder Roderik", "Het tafeltje is te hoog. Misschien bij hoog water?"]], true)
 
 
+func slot_spot() -> Vector3:
+	return _slot
+
+
 # --- Items -----------------------------------------------------------------
 
 func _near(s: Sister, at: Vector3, reach: float) -> bool:

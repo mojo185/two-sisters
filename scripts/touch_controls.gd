@@ -37,8 +37,6 @@ func layout(rects: Array[Rect2], solo: bool) -> void:
 			"act": [corner - Vector2(255, 85), 62.0],
 			"knock": [corner - Vector2(85, 240), 44.0],
 		}
-		if solo:
-			z.buttons["switch"] = [corner - Vector2(215, 235), 50.0]
 		z.origin = _home(z)
 		zones.append(z)
 	queue_redraw()
@@ -82,10 +80,7 @@ func _press(finger: int, at: Vector2) -> void:
 		for b in z.buttons:
 			if at.distance_to(z.buttons[b][0]) < z.buttons[b][1] * 1.15:
 				hub.last_device[who] = "touch"
-				if b == "switch":
-					hub.switch_sister()
-				else:
-					hub.press(who, b)
+				hub.press(who, b)
 				if b == "act":
 					z.act_finger = finger
 					z.act_held = true
@@ -124,8 +119,8 @@ func _draw() -> void:
 		for b in z.buttons:
 			var c: Vector2 = z.buttons[b][0]
 			var r: float = z.buttons[b][1]
-			var text: String = {"jump": "Spring", "knock": "Klop", "switch": "Wissel", "act": z.act_label}[b]
-			var strong: bool = b == "jump" or b == "switch" or (b == "act" and text != "")
+			var text: String = {"jump": "Spring", "knock": "Klop", "act": z.act_label}[b]
+			var strong: bool = b == "jump" or (b == "knock" and hub.solo) or (b == "act" and text != "")
 			draw_circle(c, r, Color(tint, 0.8) if strong else Color(0, 0, 0, 0.25))
 			draw_arc(c, r, 0, TAU, 40, Color(1, 1, 1, 0.6), 3, true)
 			var fs := 24 if r > 50 else 20
